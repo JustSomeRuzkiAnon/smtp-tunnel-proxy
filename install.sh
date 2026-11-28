@@ -162,10 +162,10 @@ install_files() {
     done
 
     # Download config template
-    download_file "config.yaml" "$INSTALL_DIR/config.yaml.template" || true
+    download_file "config.yaml.example" "$INSTALL_DIR/config.yaml.template" || true
 
     # Download users template
-    download_file "users.yaml" "$INSTALL_DIR/users.yaml.template" || true
+    download_file "users.yaml.example" "$INSTALL_DIR/users.yaml.template" || true
 
     # Download requirements.txt
     if ! download_file "requirements.txt" "$INSTALL_DIR/requirements.txt"; then

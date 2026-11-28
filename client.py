@@ -24,7 +24,7 @@ import socket
 from typing import Dict, Optional, Tuple
 from dataclasses import dataclass
 
-from common import TunnelCrypto, load_config, ClientConfig
+from common import TunnelCrypto, load_config, ClientConfig, decode_connection_string
 
 logging.basicConfig(
     level=logging.INFO,
@@ -82,9 +82,10 @@ class Channel:
 # ============================================================================
 
 class TunnelClient:
-    def __init__(self, config: ClientConfig, ca_cert: str = None):
+    def __init__(self, config: ClientConfig, ca_cert: str = None, ca_data: str = None):
         self.config = config
         self.ca_cert = ca_cert
+        self.ca_data = ca_data
 
         self.reader: Optional[asyncio.StreamReader] = None
         self.writer: Optional[asyncio.StreamWriter] = None
@@ -175,7 +176,9 @@ class TunnelClient:
     async def _upgrade_tls(self):
         """Upgrade to TLS."""
         ssl_context = ssl.create_default_context()
-        if self.ca_cert and os.path.exists(self.ca_cert):
+        if self.ca_data:
+            ssl_context.load_verify_locations(cadata=self.ca_data)
+        elif self.ca_cert and os.path.exists(self.ca_cert):
             ssl_context.load_verify_locations(self.ca_cert)
         else:
             ssl_context.check_hostname = False
@@ -488,14 +491,14 @@ class SOCKS5Server:
 # Main
 # ============================================================================
 
-async def run_client(config: ClientConfig, ca_cert: str):
+async def run_client(config: ClientConfig, ca_cert: str, ca_data: str = None):
     """Run client with auto-reconnect."""
     reconnect_delay = 2  # seconds between reconnect attempts
     max_reconnect_delay = 30  # max delay
     current_delay = reconnect_delay
 
     while True:
-        tunnel = TunnelClient(config, ca_cert)
+        tunnel = TunnelClient(config, ca_cert, ca_data)
 
         # Try to connect
         if not await tunnel.connect():
@@ -568,6 +571,8 @@ def main():
     parser.add_argument('--socks-port', '-p', type=int, default=None)
     parser.add_argument('--username', '-u', default=None, help='Username for authentication')
     parser.add_argument('--secret', '-s', default=None)
+    parser.add_argument('--connection-string', '-C', default=None,
+                        help='Connection string (smtptun://...) from smtp-tunnel-adduser')
     parser.add_argument('--ca-cert', default=None)
     parser.add_argument('--debug', '-d', action='store_true')
     args = parser.parse_args()
@@ -582,16 +587,27 @@ def main():
 
     client_conf = config_data.get('client', {})
 
+    # Connection string fills the base connection params; explicit CLI flags
+    # still take precedence, and config.yaml is the fallback.
+    conn = {}
+    if args.connection_string:
+        try:
+            conn = decode_connection_string(args.connection_string)
+        except ValueError as e:
+            logger.error(str(e))
+            return 1
+
     config = ClientConfig(
-        server_host=args.server or client_conf.get('server_host', 'localhost'),
-        server_port=args.server_port or client_conf.get('server_port', 587),
+        server_host=args.server or conn.get('server_host') or client_conf.get('server_host', 'localhost'),
+        server_port=args.server_port or conn.get('server_port') or client_conf.get('server_port', 587),
         socks_port=args.socks_port or client_conf.get('socks_port', 1080),
         socks_host=client_conf.get('socks_host', '127.0.0.1'),
-        username=args.username or client_conf.get('username', ''),
-        secret=args.secret or client_conf.get('secret', ''),
+        username=args.username or conn.get('username') or client_conf.get('username', ''),
+        secret=args.secret or conn.get('secret') or client_conf.get('secret', ''),
     )
 
     ca_cert = args.ca_cert or client_conf.get('ca_cert')
+    ca_data = conn.get('ca_pem')  # CA embedded in the connection string, if any
 
     if not config.username:
         logger.error("No username configured!")
@@ -602,7 +618,7 @@ def main():
         return 1
 
     try:
-        return asyncio.run(run_client(config, ca_cert))
+        return asyncio.run(run_client(config, ca_cert, ca_data))
     except KeyboardInterrupt:
         return 0
 

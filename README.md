@@ -81,7 +81,7 @@ The installer will:
 ### ➕ Add More Users Later
 
 ```bash
-smtp-tunnel-adduser bob      # Add user + generate client ZIP
+smtp-tunnel-adduser bob      # Add a user and print a connection string
 smtp-tunnel-listusers        # List all users
 smtp-tunnel-deluser bob      # Remove a user
 ```
@@ -96,7 +96,27 @@ smtp-tunnel-update           # Updates code, preserves config/certs/users
 
 ## 💻 Client Setup
 
-### Option A: Easy Way (Recommended)
+### Windows desktop client
+
+1. Build the Windows amd64 client by running `desktop-client\build.bat`.
+2. Open `desktop-client\dist\SmtpTunnelClient.exe`.
+3. Follow the [Connection String instructions](#connection-string) to connect.
+
+The desktop client offers local SOCKS5, full TUN and split tunneling. In split mode, site and IP rules take priority over program and folder rules. Windows TUN requires administrator rights. See the [build notes](desktop-client/packaging/README.md).
+
+### Connection String
+
+On the server, create a user and print a connection string without generating a legacy ZIP package.
+
+```bash
+sudo smtp-tunnel-adduser alice --no-package
+```
+
+Copy the entire line starting with `smtptun://`. In the Windows desktop client, open **Settings → Import → Connection string…**, paste the line, and click **Apply**.
+
+A v2 string contains the server hostname, port and user credentials. When the server's `ca.crt` is available to `smtp-tunnel-adduser`, the string also carries the CA certificate. The client saves it on import and uses it to verify the server's TLS certificate. Share the string privately, as you would a password.
+
+### Console client and legacy client packages
 
 1. Get your `username.zip` file from the server admin
 2. Extract the ZIP file
@@ -323,11 +343,12 @@ smtp-tunnel-update
 ```
 smtp_proxy/
 ├── 📄 server.py               # Server (runs on VPS)
-├── 📄 client.py               # Client (runs locally)
+├── 📄 client.py               # Console client (legacy packages)
+├── 📁 desktop-client/         # Windows desktop client and build files
 ├── 📄 common.py               # Shared utilities
 ├── 📄 generate_certs.py       # Certificate generator
-├── 📄 config.yaml             # Server/client configuration
-├── 📄 users.yaml              # User database
+├── 📄 config.yaml.example     # Example server configuration
+├── 📄 users.yaml.example      # Empty user database template
 ├── 📄 requirements.txt        # Python dependencies
 ├── 📄 install.sh              # One-liner server installer
 ├── 📄 smtp-tunnel.service     # Systemd unit file

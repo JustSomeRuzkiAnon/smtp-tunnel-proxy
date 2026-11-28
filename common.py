@@ -787,6 +787,76 @@ class StealthConfig:
             self.pad_to_sizes = [4096, 8192, 16384]
 
 
+CONNECTION_STRING_SCHEME = "smtptun://"
+CONNECTION_STRING_VERSION = 2
+CONNECTION_STRING_SUPPORTED = (1, 2)
+
+
+def encode_connection_string(server_host: str, server_port: int,
+                             username: str, secret: str,
+                             ca_pem: str = None) -> str:
+    """
+    Pack client connection parameters into a single connection string.
+
+    Format: smtptun://<base64url(json)> where the JSON carries a version and
+    the fields needed to connect: host, port, username, secret, and optionally
+    the server's CA certificate (PEM) so the client can verify the server
+    without a separate ca.crt file.
+    """
+    import json
+
+    payload = {
+        "v": CONNECTION_STRING_VERSION,
+        "h": server_host,
+        "p": server_port,
+        "u": username,
+        "s": secret,
+    }
+    if ca_pem:
+        payload["c"] = ca_pem
+    raw = json.dumps(payload, separators=(',', ':')).encode('utf-8')
+    blob = base64.urlsafe_b64encode(raw).decode('ascii').rstrip('=')
+    return CONNECTION_STRING_SCHEME + blob
+
+
+def decode_connection_string(conn_str: str) -> dict:
+    """
+    Parse a connection string into a dict with keys:
+    server_host, server_port, username, secret, ca_pem.
+
+    ca_pem is the embedded CA certificate (PEM string) or None when the string
+    does not carry one. Raises ValueError if malformed or an unsupported version.
+    """
+    import json
+
+    s = conn_str.strip()
+    if not s.startswith(CONNECTION_STRING_SCHEME):
+        raise ValueError(f"Invalid connection string: missing {CONNECTION_STRING_SCHEME} prefix")
+
+    blob = s[len(CONNECTION_STRING_SCHEME):]
+    padding = '=' * (-len(blob) % 4)
+    try:
+        raw = base64.urlsafe_b64decode(blob + padding)
+        payload = json.loads(raw)
+    except Exception as e:
+        raise ValueError(f"Invalid connection string: {e}")
+
+    if payload.get("v") not in CONNECTION_STRING_SUPPORTED:
+        raise ValueError(f"Unsupported connection string version: {payload.get('v')}")
+
+    for key in ("h", "p", "u", "s"):
+        if key not in payload:
+            raise ValueError(f"Invalid connection string: missing field '{key}'")
+
+    return {
+        "server_host": payload["h"],
+        "server_port": int(payload["p"]),
+        "username": payload["u"],
+        "secret": payload["s"],
+        "ca_pem": payload.get("c"),
+    }
+
+
 def load_config(path: str) -> dict:
     """Load configuration from YAML file."""
     import yaml

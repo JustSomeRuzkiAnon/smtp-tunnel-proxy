@@ -78,6 +78,27 @@ def parse_frame_header(data: bytes):
 
 FRAME_HEADER_SIZE = 5
 
+# A CONNECT to this name means "resolve using YOUR own DNS", so the client
+# never has to hard-code a public resolver. We dial the server's configured
+# nameservers over TCP and relay the DNS-over-TCP exchange verbatim.
+DNS_SENTINEL = "_dns.tunnel"
+
+
+def system_resolvers():
+    """Nameservers from /etc/resolv.conf, in order, de-duplicated."""
+    found = []
+    try:
+        with open("/etc/resolv.conf", "r") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("nameserver"):
+                    parts = line.split()
+                    if len(parts) >= 2 and parts[1] not in found:
+                        found.append(parts[1])
+    except Exception:
+        pass
+    return found
+
 
 # ============================================================================
 # Channel - A tunneled TCP connection
@@ -415,10 +436,27 @@ class TunnelSession:
         self.channels[channel_id] = channel
 
         try:
-            reader, writer = await asyncio.wait_for(
-                asyncio.open_connection(host, port),
-                timeout=30.0
-            )
+            if host == DNS_SENTINEL:
+                # Client asked us to resolve. Dial our own nameservers over TCP
+                # and let the DNS-over-TCP bytes flow through this channel.
+                reader = writer = None
+                last_err = "no nameservers configured"
+                for ns in system_resolvers():
+                    try:
+                        reader, writer = await asyncio.wait_for(
+                            asyncio.open_connection(ns, 53), timeout=5.0
+                        )
+                        break
+                    except Exception as e:
+                        last_err = f"{ns}: {e}"
+                        reader = writer = None
+                if writer is None:
+                    raise OSError(f"server DNS unavailable ({last_err})")
+            else:
+                reader, writer = await asyncio.wait_for(
+                    asyncio.open_connection(host, port),
+                    timeout=30.0
+                )
         except Exception as e:
             logger.error(f"Connect failed: {e}")
             if self.channels.get(channel_id) is channel:

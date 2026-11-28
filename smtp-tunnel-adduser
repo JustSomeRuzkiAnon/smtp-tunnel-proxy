@@ -18,7 +18,7 @@ import shutil
 # Add current directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
-from common import load_users, save_users, load_config, UserConfig
+from common import load_users, save_users, load_config, UserConfig, encode_connection_string
 
 
 def generate_secret() -> str:
@@ -362,23 +362,39 @@ Examples:
     save_users(users_file, users)
     print(f"User '{args.username}' added to {users_file}")
 
+    # Resolve server hostname/port (needed for the connection string and the package)
+    config_file = args.config
+    if not os.path.isabs(config_file):
+        config_file = os.path.join(base_dir, config_file)
+
+    try:
+        config_data = load_config(config_file)
+        server_conf = config_data.get('server', {})
+        server_host = server_conf.get('hostname', 'localhost')
+        server_port = server_conf.get('port', 587)
+    except FileNotFoundError:
+        print(f"Warning: Config file {config_file} not found, using defaults")
+        server_host = 'localhost'
+        server_port = 587
+
+    # Embed the CA cert (if present) so the string alone lets a client verify
+    # the server without a separate ca.crt file.
+    ca_cert_path = os.path.join(base_dir, 'ca.crt')
+    ca_pem = None
+    if os.path.exists(ca_cert_path):
+        with open(ca_cert_path, 'r') as f:
+            ca_pem = f.read()
+    else:
+        print("Warning: ca.crt not found - connection string will not carry server trust")
+
+    # Print connection string (an alternative to shipping config.yaml)
+    conn_str = encode_connection_string(server_host, server_port, args.username, secret, ca_pem)
+    print()
+    print("Connection string (import it in the desktop client):")
+    print(f"  {conn_str}")
+
     # Generate client package
     if not args.no_package:
-        # Load server config to get hostname and port
-        config_file = args.config
-        if not os.path.isabs(config_file):
-            config_file = os.path.join(base_dir, config_file)
-
-        try:
-            config_data = load_config(config_file)
-            server_conf = config_data.get('server', {})
-            server_host = server_conf.get('hostname', 'localhost')
-            server_port = server_conf.get('port', 587)
-        except FileNotFoundError:
-            print(f"Warning: Config file {config_file} not found, using defaults")
-            server_host = 'localhost'
-            server_port = 587
-
         output_dir = args.output_dir
         if not os.path.isabs(output_dir):
             output_dir = os.path.join(os.getcwd(), output_dir)
